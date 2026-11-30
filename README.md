@@ -9,9 +9,9 @@
 ![Slack](https://img.shields.io/badge/Alerts-Slack-4A154B?logo=slack&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
----
+> **Public template.** This is a public re-implementation built as a reusable n8n template. It is not any client's production workflow and contains no client data. No accuracy benchmark is published for it; test it on your own documents.
 
-## Executive Overview
+## What it does
 
 Finance teams still re-type invoice data from PDFs into spreadsheets and ERPs. The work is slow, error-prone and costly to scale. Duplicate payments and missed early-payment discounts slip through because no one has time to check every document.
 
@@ -19,7 +19,7 @@ This workflow replaces that manual loop with a **six-stage, auditable pipeline**
 
 | Stage | What happens | Business control |
 |---|---|---|
-| **① Intake & Archive** | Watches a dedicated AP inbox, splits attachments and accepts PDFs and receipt photos | Every original is stored immutably in Google Drive |
+| **① Intake & Archive** | Watches a dedicated AP inbox, splits attachments and accepts PDFs and receipt photos | Every original is archived in Google Drive |
 | **② OCR** | Mistral Document AI converts every page to structured Markdown, tables included | Automatic retries on transient API failures |
 | **③ AI Extraction** | Gemini 2.5 Pro (temperature 0) returns a record **locked to a strict JSON schema** | No free-text output; missing data becomes `null` and is never invented |
 | **④ Validation** | Required fields, line-item → subtotal → total reconciliation, date checks, confidence gate | Bad data never reaches the ledger silently |
@@ -35,26 +35,6 @@ This workflow replaces that manual loop with a **six-stage, auditable pipeline**
 | **Line items** | Description · SKU · Quantity · Unit price · Tax rate · Line total |
 | **Totals** | **Subtotal** · Tax · Shipping · Discount · **Total** |
 | **Classification** | GL expense category (12-category enum) · Document type · AI confidence · Warnings |
-
-### Business ROI
-
-> Illustrative model. Replace the inputs with your own volumes and loaded labour cost.
-
-| Input | Manual AP | With this workflow |
-|---|---|---|
-| Invoices per month | 1,000 | 1,000 |
-| Handling time per invoice | ~8 min | ~1 min (exceptions only) |
-| Staff hours per month | ~133 h | ~17 h |
-| Cost at $40/h loaded | ~$5,300 / month | ~$700 / month + API usage |
-| Cycle time (receipt → posted) | Days | Minutes |
-
-**Value drivers your CFO will care about**
-
-- **~85% fewer manual touches.** Staff handle exceptions, not data entry.
-- **Duplicate-payment prevention.** Each invoice is fingerprinted on vendor identity plus invoice number.
-- **Policy enforcement.** Approval thresholds and confidence gates are configuration, not tribal knowledge.
-- **Faster close.** Line-item data with GL categories is ready for spend analytics on day one.
-- **Audit-ready.** Every ledger row links back to the archived original and the n8n execution ID.
 
 ---
 
@@ -122,13 +102,17 @@ flowchart LR
 │   └── invoice_processing_pipeline.json   # Import this into n8n
 ├── .env.example                           # Reference config & credential checklist
 ├── .gitignore
-├── LICENSE
 └── README.md
 ```
 
 ---
 
 ## Setup & n8n Import
+
+**Quick start:** import `workflows/invoice_processing_pipeline.json` into n8n, attach the six credentials, fill in `Config · Pipeline Settings`, send a test invoice to the inbox, then activate.
+
+<details>
+<summary><b>Full setup, step by step</b></summary>
 
 ### Prerequisites
 
@@ -194,6 +178,8 @@ Open **`Config · Pipeline Settings`**. It is the only node you need to edit:
 2. Click **Test workflow** and inspect each stage's output.
 3. Toggle the workflow **Active**. Duplicate detection persists only in production executions (n8n workflow static data).
 
+</details>
+
 ### Customising
 
 - **Different LLM:** swap the Gemini node for OpenAI, Anthropic Claude or Azure OpenAI. The schema parser and prompts are model-agnostic.
@@ -201,23 +187,22 @@ Open **`Config · Pipeline Settings`**. It is the only node you need to edit:
 - **Stricter policies:** add rules in `Validate · Apply Business Rules`, e.g. vendor allow-list or PO matching. Each rule pushes a message to `issues`.
 
 ---
-<!-- 
-## 🎬 2-Minute Client Demo Script
+## Limits
 
-> **Setup before the call:** n8n canvas open, Google Sheet visible in a second tab, Slack `#ap-invoices` open, three prepared emails in drafts: (A) a clean $1,240 SaaS invoice, (B) a $12,800 consulting invoice, (C) a re-send of invoice A.
+- **Duplicate memory is local to the n8n instance.** Invoice keys (vendor tax ID or name + invoice number) are kept in n8n workflow static data: saved only for active (production) executions, capped at the last 10,000 keys, and not shared between instances. The key is recorded when the invoice is first seen, so a corrected re-send of an invoice that went to review is also reported as a duplicate.
+- **Confidence is self-reported by the model.** The confidence gate catches low-confidence extractions, but the arithmetic reconciliation checks are the stronger control.
+- **PDF and image attachments only.** Other attachment types are skipped.
+- **Google Sheets is the ledger.** That suits a template or a small team; swap in your ERP for production volumes.
+- **Approvals expire.** A Slack approval left unanswered for 48 hours is recorded as `APPROVAL_TIMEOUT`.
+- **Paid APIs.** Each document makes Mistral OCR and Gemini calls on your own keys.
 
-| Time | On screen | What you say |
-|---|---|---|
-| **0:00 – 0:15** | Title slide → n8n canvas, zoomed out | "Your AP team spends hours every week re-typing invoices. This is the pipeline that does it for them, from inbox to ledger, with your finance controls built in." |
-| **0:15 – 0:30** | Pan across the six coloured sections | "Six stages: intake, OCR, AI extraction, validation, approval, ledger. Everything is visible, editable and auditable. No black box." |
-| **0:30 – 0:50** | Send email **A**. Execution runs live; click the AI node output | "I've just emailed a standard invoice. It's archived to Drive, OCR'd, and the AI returns vendor, tax ID, invoice number, line items and totals in a strict schema. If a field isn't on the page, it's null. The AI never guesses." |
-| **0:50 – 1:05** | Switch to Google Sheet: new row in `Invoices`, rows in `Line_Items`; Slack ✅ message | "Under the approval limit and fully reconciled, so it's posted automatically: header and every line item, GL category assigned, with a link back to the original." |
-| **1:05 – 1:25** | Send email **B** → Slack shows **Approve / Reject** → click *Approve* | "This one is $12,800, above our $5,000 policy. The controller gets a one-click approval in Slack. I approve, and it lands in the ledger as APPROVED with a timestamp." |
-| **1:25 – 1:40** | Send email **C** → Slack 🚨 duplicate alert | "Now a vendor sends the same invoice twice. It's caught on vendor plus invoice number and blocked before anyone can pay it again." |
-| **1:40 – 1:52** | Open `Config · Pipeline Settings` | "Thresholds, confidence, channels and currency live in one place. Your policy, not ours. We can point this at QuickBooks, Xero or NetSuite instead of Sheets." |
-| **1:52 – 2:00** | Back to full canvas / ROI table | "At a thousand invoices a month, that's over a hundred staff hours back. Shall we run it on a batch of your real invoices next week?" |
+## Document AI family
 
---- -->
+Three public repos on the same theme, getting a document from inbox to ledger:
+
+- **enterprise-ai-invoice-automation** (this repo): supplier invoices: Gmail inbox → OCR → LLM extraction → finance controls → Slack approval → Google Sheets ledger (n8n)
+- [ai-expense-receipt-assistant](https://github.com/MuhammadRehanRasool/ai-expense-receipt-assistant): employee receipts: Telegram photo → vision LLM → policy engine → manager approval → PostgreSQL (n8n)
+- [ReceiptLens-OCR-LLM](https://github.com/MuhammadRehanRasool/ReceiptLens-OCR-LLM): notebook experiment: open-weight OCR (PaddleOCR) + LLM (Zephyr-7B) → JSON, zero-shot
 
 ## Security & Compliance Notes
 
